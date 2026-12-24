@@ -1,0 +1,98 @@
+@startuml C4_Data_Pipeline
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+Person(data_engineer, "Data инженер")
+Person(ml_engineer, "ML инженер")
+Person(bi_analyst, "BI аналитик")
+Person(sre, "SRE инженер")
+
+System_Boundary(go_future, "GoFuture Data Platform") {
+
+    ' === ИСТОЧНИКИ ДАННЫХ ===
+    Container(booking, "Booking Service", "Python/FastAPI", "BookingCreated, RideCompleted")
+    Container(driver, "Driver Service", "Python/FastAPI", "DriverLocationUpdated, PayoutInitiated")
+    Container(pricing, "Pricing Service", "Python/FastAPI", "SurgeUpdated")
+    Container(payments, "Payments Service", "Python/FastAPI", "PaymentAuthorized, PaymentFailed")
+    Container(geography, "Geography Service", "Python/FastAPI", "DriverRebalanced")
+    Container(fraud, "Fraud Service", "Python/FastAPI", "FraudCheckCompleted")
+    Container(notification, "Notification Service", "Python/FastAPI", "NotificationSent")
+    Container(analytics_svc, "Analytics Service", "Python/FastAPI", "AnalyticsEvent")
+
+    ' === ШИНА СОБЫТИЙ ===
+    ContainerQueue(kafka, "Apache Kafka", "Event Bus", "8 топиков, партиционирование по region_id")
+    Container(schema_registry, "Schema Registry", "Confluent/Apicurio", "Avro/Protobuf схемы")
+
+    ' === ОБРАБОТКА ===
+    Container(flink, "Apache Flink", "Stream Processing", "Валидация, обогащение, дедупликация, DLQ")
+    Container(dlq, "Dead Letter Queue", "Kafka Topic", "Невалидные события")
+
+    ' === ХРАНИЛИЩА ===
+    ContainerDb(clickhouse, "ClickHouse", "Analytics DB", "Витрины для BI, агрегаты")
+    ContainerDb(s3, "S3 / Data Lake", "Object Storage", "Сырые события, replay, аудит")
+    ContainerDb(feature_store, "Feature Store", "Feast / Redis + ClickHouse", "Онлайн/офлайн фичи для ML")
+
+    ' === ML ПЛАТФОРМА ===
+    Container(mlflow, "MLflow / Kubeflow", "ML Platform", "Обучение, версионирование, инференс")
+    Container(evidently, "Evidently AI", "ML Monitoring", "Drift detection, model performance")
+
+    ' === BI ===
+    Container(datalens, "DataLens", "BI Tool", "Дашборды, отчёты, ad-hoc")
+
+    ' === МОНИТОРИНГ КАЧЕСТВА ===
+    Container(cdcanary, "CDCanary", "Data Quality Canary", "Aggregate checks source ↔ target")
+    Container(gx, "Great Expectations", "Batch Validation", "Проверки S3/ClickHouse")
+    Container(prometheus, "Prometheus", "Monitoring", "Метрики качества данных")
+    Container(grafana, "Grafana", "Dashboards", "Дашборды качества")
+    Container(alertmanager, "Alertmanager", "Alerting", "Алерты P1–P3")
+}
+
+' === ПОТОК ДАННЫХ ===
+Rel(booking, kafka, "Публикация событий", "Kafka Producer")
+Rel(driver, kafka, "Публикация событий", "Kafka Producer")
+Rel(pricing, kafka, "Публикация событий", "Kafka Producer")
+Rel(payments, kafka, "Публикация событий", "Kafka Producer")
+Rel(geography, kafka, "Публикация событий", "Kafka Producer")
+Rel(fraud, kafka, "Публикация событий", "Kafka Producer")
+Rel(notification, kafka, "Публикация событий", "Kafka Producer")
+Rel(analytics_svc, kafka, "Публикация событий", "Kafka Producer")
+
+Rel(booking, schema_registry, "Регистрация схем", "REST")
+Rel(kafka, schema_registry, "Валидация схем", "REST")
+
+Rel(kafka, flink, "Потребление событий", "Flink Source")
+Rel(flink, dlq, "Невалидные события", "Kafka Producer")
+Rel(flink, clickhouse, "Валидные + обогащённые", "JDBC")
+Rel(flink, s3, "Сырые события", "S3 Sink")
+Rel(flink, feature_store, "Онлайн-фичи", "Redis/ClickHouse")
+
+Rel(s3, feature_store, "Офлайн-фичи (batch)", "Batch")
+Rel(clickhouse, feature_store, "Агрегаты для фичей", "SQL")
+
+Rel(feature_store, mlflow, "Фичи для обучения/инференса", "API")
+Rel(mlflow, evidently, "Предсказания и метрики", "API")
+
+Rel(clickhouse, datalens, "Витрины для BI", "SQL")
+Rel(s3, datalens, "Ad-hoc анализ", "SQL")
+
+' === МОНИТОРИНГ КАЧЕСТВА ===
+Rel(clickhouse, cdcanary, "Source", "SQL")
+Rel(s3, cdcanary, "Target", "SQL")
+Rel(kafka, cdcanary, "Source", "Kafka")
+Rel(cdcanary, prometheus, "Метрики", "Prometheus")
+Rel(gx, s3, "Batch проверки", "Python")
+Rel(gx, clickhouse, "Batch проверки", "SQL")
+Rel(gx, prometheus, "Метрики", "Prometheus")
+Rel(evidently, prometheus, "Drift метрики", "Prometheus")
+
+Rel(flink, prometheus, "Метрики валидации", "Prometheus")
+Rel(prometheus, grafana, "PromQL")
+Rel(prometheus, alertmanager, "Alert Rules")
+Rel(alertmanager, sre, "Уведомления", "Email/Slack")
+Rel(alertmanager, data_engineer, "Уведомления", "Slack")
+Rel(alertmanager, ml_engineer, "Уведомления", "Slack")
+
+Rel(data_engineer, grafana, "Мониторинг качества")
+Rel(ml_engineer, mlflow, "Обучение моделей")
+Rel(bi_analyst, datalens, "Дашборды")
+
+@enduml

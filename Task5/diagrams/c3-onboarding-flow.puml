@@ -1,0 +1,39 @@
+@startuml C3_Onboarding_Flow
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Component.puml
+
+Person(partner, "Партнёр")
+Person(platform_admin, "Platform Admin")
+
+System_Boundary(onboarding, "Onboarding System") {
+    Component(portal, "Onboarding Portal", "Web App", "Форма заявки, статус")
+    Component(orchestrator, "Onboarding Orchestrator", "Temporal Workflow", "Оркестрация pipeline")
+    Component(verification, "Verification Service", "KYC, юридическая проверка")
+    Component(tenant_reg, "Tenant Registry", "PostgreSQL", "Реестр тенантов")
+    Component(provisioner, "Infrastructure Provisioner", "Terraform", "Provision БД, Kafka, S3, ClickHouse")
+    Component(iam_setup, "IAM Setup", "Keycloak Admin API", "Группы, роли, SSO")
+    Component(monitoring_setup, "Monitoring Provisioner", "Grafana API", "Дашборды, алерты")
+    Component(smoke_tests, "Smoke Tests", "CI/CD", "Верификация")
+    Component(audit, "Audit Logger", "Loki", "Логи всех шагов")
+}
+
+Rel(partner, portal, "Заявка на onboarding")
+Rel(portal, orchestrator, "Запуск workflow")
+Rel(orchestrator, verification, "Шаг 1: Верификация")
+Rel(verification, platform_admin, "Ручная проверка (KYC)")
+Rel(platform_admin, verification, "Одобрение/отклонение")
+
+Rel(orchestrator, tenant_reg, "Шаг 2: Создание tenant_id")
+Rel(orchestrator, provisioner, "Шаг 3: Provision инфраструктуры")
+Rel(orchestrator, iam_setup, "Шаг 4: Настройка IAM")
+Rel(orchestrator, monitoring_setup, "Шаг 5: Настройка мониторинга")
+Rel(orchestrator, smoke_tests, "Шаг 6: Smoke tests")
+Rel(orchestrator, audit, "Логирование шагов")
+
+Rel(provisioner, tenant_reg, "Обновление статуса")
+Rel(iam_setup, tenant_reg, "Сохранение IAM конфигурации")
+Rel(smoke_tests, tenant_reg, "Статус active/failed")
+
+Rel(orchestrator, partner, "Уведомление о готовности")
+Rel(platform_admin, orchestrator, "Активация тенанта")
+
+@enduml

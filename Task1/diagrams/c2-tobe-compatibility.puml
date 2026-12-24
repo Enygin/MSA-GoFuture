@@ -1,0 +1,80 @@
+@startuml C2_ToBe_With_Compatibility
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+Person(passenger, "Пассажир")
+Person(driver, "Водитель")
+Person(manager, "Корпоративный менеджер")
+Person(partner, "Партнёр (внешний разработчик)")
+
+System_Boundary(go_future, "GoFuture Platform (To-Be)") {
+
+    Container(api_gateway, "API Gateway", "Kong/Envoy", "Маршрутизация по версиям, аутентификация, rate limiting, tenant routing")
+    Container(acl, "Anti-Corruption Layer", "Service Mesh/Proxy", "Трансляция монолит ↔ сервисы")
+
+    Container(booking, "Booking Service", "Python/FastAPI", "Жизненный цикл поездки, мультитенантные заказы")
+    Container(driver, "Driver Service", "Python/FastAPI", "Водители, выплаты, применение статуса при перераспределении")
+    Container(pricing, "Pricing Service", "Python/FastAPI", "Динамическое ценообразование")
+    Container(payments, "Payments Service", "Python/FastAPI", "Платежи, возвраты, партнёрские расчёты")
+    Container(notification, "Notification Service", "Python/FastAPI", "Push/SMS/email")
+    Container(geography, "Geography Service", "Python/FastAPI", "Геопоиск, маршруты, «умное» перераспределение")
+    Container(analytics, "Analytics Service", "Python/FastAPI", "События, агрегация, ML-пайплайны")
+    Container(fraud, "Fraud Service", "Python/FastAPI", "Мошенничество, скоринг")
+
+    ContainerDb(booking_db, "Booking DB", "PostgreSQL", "bookings, booking_events (tenant_id, region_id)")
+    ContainerDb(driver_db, "Driver DB", "PostgreSQL", "drivers, driver_locations, payouts")
+    ContainerDb(pricing_db, "Pricing DB", "PostgreSQL + Redis", "pricing_rules, surge_multipliers, fare_cache")
+    ContainerDb(payments_db, "Payments DB", "PostgreSQL", "payments, transactions, refunds")
+    ContainerDb(notification_db, "Notification DB", "PostgreSQL", "notifications, device_tokens, templates")
+    ContainerDb(geo_db, "Geo DB", "Elasticsearch", "geo_zones, driver_index")
+    ContainerDb(analytics_db, "Analytics DB", "ClickHouse", "events, aggregates")
+    ContainerDb(fraud_db, "Fraud DB", "PostgreSQL", "fraud_rules, fraud_scores, blacklist")
+
+    ContainerQueue(event_bus, "Event Bus", "Kafka/RabbitMQ", "Асинхронные события")
+
+    Container(monolith, "Monolith (Legacy)", "Django", "Переходный период: двойная маршрутизация")
+    ContainerDb(monolith_db, "Monolith DB", "PostgreSQL", "Legacy данные")
+
+    Container(cdc, "CDC Connector", "Debezium", "Синхронизация монолит ↔ сервисы")
+}
+
+Rel(passenger, api_gateway, "HTTPS")
+Rel(driver, api_gateway, "HTTPS")
+Rel(manager, api_gateway, "HTTPS")
+Rel(partner, api_gateway, "HTTPS (партнёрский API)")
+
+Rel(api_gateway, acl, "Маршрутизация по path/header")
+Rel(acl, booking, "Трансляция → новый API")
+Rel(acl, monolith, "Fallback → legacy API")
+
+Rel(booking, pricing, "Синхронно: цена")
+Rel(booking, geography, "Синхронно: водитель и маршрут")
+Rel(booking, driver, "Синхронно: профиль водителя")
+Rel(booking, payments, "Асинхронно: платёж (saga)")
+Rel(booking, notification, "Асинхронно: событие")
+Rel(booking, fraud, "Синхронно: проверка")
+
+Rel(driver, pricing, "Синхронно: заработок")
+Rel(payments, fraud, "Синхронно: проверка")
+Rel(geography, driver, "Рекомендация перераспределения")
+Rel(geography, analytics, "Асинхронно: метрики")
+
+Rel(booking, booking_db, "R/W")
+Rel(driver, driver_db, "R/W")
+Rel(pricing, pricing_db, "R/W")
+Rel(payments, payments_db, "R/W")
+Rel(notification, notification_db, "R/W")
+Rel(geography, geo_db, "R/W")
+Rel(analytics, analytics_db, "R/W")
+Rel(fraud, fraud_db, "R/W")
+
+Rel(booking, event_bus, "Публикация событий")
+Rel(payments, event_bus, "Публикация событий")
+Rel(notification, event_bus, "Подписка")
+Rel(analytics, event_bus, "Подписка")
+
+Rel(cdc, monolith_db, "Чтение WAL")
+Rel(cdc, booking_db, "Запись (shadow/dual-write)")
+Rel(cdc, payments_db, "Запись (shadow/dual-write)")
+Rel(monolith, monolith_db, "R/W")
+
+@enduml

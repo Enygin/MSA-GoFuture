@@ -1,0 +1,113 @@
+@startuml C2_Multitenant_Platform
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+Person(partner_user, "Пользователь партнёра")
+Person(partner_admin, "Администратор партнёра")
+Person(platform_admin, "Platform Admin")
+Person(platform_sre, "Platform SRE")
+Person(platform_support, "Platform Support")
+
+System_Boundary(go_future, "GoFuture Multitenant Platform") {
+
+    ' === ONBOARDING ===
+    Container(onboarding_portal, "Onboarding Portal", "Web App", "Заявка на onboarding, статус")
+    Container(onboarding_service, "Onboarding Service", "Temporal / Argo Workflows", "Оркестрация pipeline onboarding")
+    Container(tenant_registry, "Tenant Registry", "PostgreSQL", "Реестр тенантов: tenant_id, регион, статус, конфигурация")
+
+    ' === IAM ===
+    Container(keycloak, "Keycloak", "IAM", "Аутентификация, JWT, SSO, RBAC")
+    Container(api_gateway, "API Gateway", "Kong/Envoy", "Валидация JWT, tenant routing, rate limiting")
+
+    ' === СЕРВИСЫ ===
+    Container(booking, "Booking Service", "Python/FastAPI", "RLS по tenant_id")
+    Container(driver, "Driver Service", "Python/FastAPI", "RLS по tenant_id")
+    Container(pricing, "Pricing Service", "Python/FastAPI", "RLS по tenant_id")
+    Container(payments, "Payments Service", "Python/FastAPI", "Отдельная БД per tenant")
+    Container(geography, "Geography Service", "Python/FastAPI", "RLS по tenant_id")
+    Container(fraud, "Fraud Service", "Python/FastAPI", "Отдельная БД per tenant")
+    Container(notification, "Notification Service", "Python/FastAPI", "RLS по tenant_id")
+    Container(analytics_svc, "Analytics Service", "Python/FastAPI", "ClickHouse row policy")
+
+    ' === ДАННЫЕ ===
+    ContainerDb(shared_db, "Shared PostgreSQL", "PostgreSQL + RLS", "Booking, Driver, Pricing, Geography, Notification")
+    ContainerDb(payments_db, "Payments DB", "PostgreSQL per tenant", "Payments")
+    ContainerDb(fraud_db, "Fraud DB", "PostgreSQL per tenant", "Fraud")
+    ContainerDb(clickhouse, "ClickHouse", "Analytics", "Row policy per tenant")
+    ContainerDb(s3, "S3", "Object Storage", "Bucket per tenant")
+    ContainerQueue(kafka, "Kafka", "Event Bus", "tenant_id в ключе партиции")
+
+    ' === МОНИТОРИНГ ===
+    Container(prometheus, "Prometheus", "Monitoring", "Метрики с tenant_id")
+    Container(grafana, "Grafana", "Dashboards", "Platform Overview, Tenant Overview, Isolation")
+    Container(alertmanager, "Alertmanager", "Alerting", "P1–P3 алерты")
+    Container(loki, "Loki", "Logs", "Аудит доступа, IAM логи")
+}
+
+' === ПОЛЬЗОВАТЕЛИ ===
+Rel(partner_user, keycloak, "SSO (OIDC/SAML)")
+Rel(partner_admin, keycloak, "SSO + MFA")
+Rel(platform_admin, keycloak, "SSO + MFA")
+Rel(platform_sre, keycloak, "SSO + MFA")
+Rel(platform_support, keycloak, "SSO + MFA")
+
+Rel(partner_user, api_gateway, "HTTPS + JWT")
+Rel(partner_admin, api_gateway, "HTTPS + JWT")
+Rel(platform_admin, api_gateway, "HTTPS + JWT")
+Rel(platform_sre, api_gateway, "HTTPS + JWT")
+Rel(platform_support, api_gateway, "HTTPS + JWT")
+
+' === IAM ПОТОК ===
+Rel(keycloak, api_gateway, "JWKS, JWT validation")
+Rel(api_gateway, booking, "tenant routing, JWT → headers")
+Rel(api_gateway, driver, "tenant routing")
+Rel(api_gateway, pricing, "tenant routing")
+Rel(api_gateway, payments, "tenant routing")
+Rel(api_gateway, geography, "tenant routing")
+Rel(api_gateway, fraud, "tenant routing")
+Rel(api_gateway, notification, "tenant routing")
+Rel(api_gateway, analytics_svc, "tenant routing")
+
+' === ДАННЫЕ ===
+Rel(booking, shared_db, "RLS (app.tenant_id)")
+Rel(driver, shared_db, "RLS")
+Rel(pricing, shared_db, "RLS")
+Rel(geography, shared_db, "RLS")
+Rel(notification, shared_db, "RLS")
+Rel(payments, payments_db, "Отдельная БД")
+Rel(fraud, fraud_db, "Отдельная БД")
+Rel(analytics_svc, clickhouse, "Row policy")
+Rel(booking, kafka, "События с tenant_id")
+Rel(payments, kafka, "События с tenant_id")
+Rel(booking, s3, "Данные тенанта")
+Rel(analytics_svc, s3, "Экспорт")
+
+' === ONBOARDING ===
+Rel(partner_admin, onboarding_portal, "Заявка")
+Rel(onboarding_portal, onboarding_service, "Запуск pipeline")
+Rel(onboarding_service, tenant_registry, "Создание тенанта")
+Rel(onboarding_service, keycloak, "Создание групп, ролей, SSO")
+Rel(onboarding_service, shared_db, "Provision schema")
+Rel(onboarding_service, payments_db, "Provision DB")
+Rel(onboarding_service, s3, "Provision bucket")
+Rel(onboarding_service, kafka, "Provision ACL")
+Rel(onboarding_service, prometheus, "Provision дашборды")
+Rel(platform_admin, onboarding_portal, "Верификация, активация")
+
+' === МОНИТОРИНГ ===
+Rel(booking, prometheus, "Метрики с tenant_id")
+Rel(payments, prometheus, "Метрики с tenant_id")
+Rel(api_gateway, prometheus, "Метрики с tenant_id")
+Rel(keycloak, prometheus, "Метрики IAM")
+Rel(onboarding_service, prometheus, "Метрики onboarding")
+Rel(shared_db, prometheus, "RLS violations")
+Rel(prometheus, grafana, "PromQL")
+Rel(prometheus, alertmanager, "Alert Rules")
+Rel(alertmanager, platform_sre, "P1–P3")
+Rel(alertmanager, platform_admin, "P1–P2")
+
+' === АУДИТ ===
+Rel(keycloak, loki, "Audit logs")
+Rel(api_gateway, loki, "Access logs")
+Rel(platform_support, loki, "Аудит доступа")
+
+@enduml

@@ -1,0 +1,87 @@
+@startuml Failover_Diagram
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+Person(user, "Пользователь")
+Person(sre, "SRE инженер")
+
+System_Boundary(global, "Global Layer") {
+    Container(global_lb, "Global LB", "Anycast IP", "Health checks, latency routing")
+    Container(dns, "DNS Failover", "Latency-based", "TTL 30s")
+}
+
+System_Boundary(region_a, "Регион A (Primary)") {
+    Container(api_a, "API Gateway", "Kong/Envoy")
+    Container(booking_a, "Booking", "Python")
+    Container(payments_a, "Payments", "Python")
+    ContainerDb(db_a, "PostgreSQL", "Master")
+    ContainerDb(replica_a, "PostgreSQL", "Replica (AZ-2)")
+    ContainerQueue(kafka_a, "Kafka", "Event Bus")
+}
+
+System_Boundary(region_b, "Регион B (Secondary)") {
+    Container(api_b, "API Gateway", "Kong/Envoy")
+    Container(booking_b, "Booking", "Python")
+    Container(payments_b, "Payments", "Python")
+    ContainerDb(db_b, "PostgreSQL", "Master")
+    ContainerDb(replica_b, "PostgreSQL", "Replica (AZ-2)")
+    ContainerQueue(kafka_b, "Kafka", "Event Bus")
+}
+
+Container(debezium, "Debezium CDC", "CDC", "Репликация A ↔ B")
+Container(mirrormaker, "Kafka MirrorMaker", "Replication", "Репликация топиков")
+
+Rel(user, global_lb, "HTTPS")
+Rel(global_lb, dns, "Fallback")
+Rel(global_lb, api_a, "Primary traffic")
+Rel(global_lb, api_b, "Failover traffic")
+
+Rel(api_a, booking_a, "REST")
+Rel(api_a, payments_a, "REST")
+Rel(booking_a, db_a, "R/W")
+Rel(payments_a, db_a, "R/W")
+Rel(db_a, replica_a, "Semi-sync")
+Rel(booking_a, kafka_a, "События")
+
+Rel(api_b, booking_b, "REST")
+Rel(api_b, payments_b, "REST")
+Rel(booking_b, db_b, "R/W")
+Rel(payments_b, db_b, "R/W")
+Rel(db_b, replica_b, "Semi-sync")
+Rel(booking_b, kafka_b, "События")
+
+Rel(db_a, debezium, "CDC")
+Rel(db_b, debezium, "CDC")
+Rel(kafka_a, mirrormaker, "Replication")
+Rel(kafka_b, mirrormaker, "Replication")
+
+' === ТОЧКИ ОТКАЗА ===
+note right of global_lb
+  **Точка отказа 1:**
+  Global LB
+  Механизм: DNS failover
+  RTO: < 1 мин
+end note
+
+note right of db_a
+  **Точка отказа 2:**
+  БД Master
+  Механизм: Semi-sync failover
+  RTO: < 1 мин
+  RPO: < 1 мин
+end note
+
+note right of kafka_a
+  **Точка отказа 3:**
+  Kafka кластер
+  Механизм: MirrorMaker → Region B
+  RTO: < 5 мин
+end note
+
+note right of region_a
+  **Точка отказа 4:**
+  Регион целиком
+  Механизм: Global LB health check
+  RTO: < 1 мин
+end note
+
+@enduml

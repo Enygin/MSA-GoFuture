@@ -1,0 +1,201 @@
+@startuml C2_Global_Deployment
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+' === КРАСНЫЙ ТЕГ ДЛЯ ИНСТРУМЕНТОВ ЗАЩИТЫ ===
+AddElementTag("security", $bgColor="#FFE0E0", $fontColor="#B00000", $borderColor="#B00000")
+AddRelTag("security", $lineColor="#B00000", $textColor="#B00000")
+
+Person(passenger, "Пассажир (Россия/ЦА)")
+Person(passenger_sea, "Пассажир (ЮВА)")
+Person(passenger_sa, "Пассажир (Южная Америка)")
+Person(sre, "SRE инженер")
+
+System_Boundary(go_future_global, "GoFuture Global Platform") {
+
+    ' === ГЛОБАЛЬНЫЕ КОМПОНЕНТЫ ===
+    Container(global_lb, "Global Load Balancer", "Anycast IP", "Маршрутизация по latency, health checks")
+    Container(dns, "Latency-based DNS", "Yandex DNS / Route 53", "Резервная маршрутизация")
+
+    ' === ИНСТРУМЕНТЫ ЗАЩИТЫ (КРАСНЫЕ) ===
+    Container(waf_global, "WAF (Global)", "Yandex Smart Web Security / AWS WAF", "Защита L7, OWASP Top 10", $tags="security")
+    Container(ddos, "DDoS Protection", "Yandex DDoS / AWS Shield", "Защита L4", $tags="security")
+
+    ' === РЕГИОН РОССИЯ (ru-central1) ===
+    System_Boundary(region_ru, "Регион Россия (ru-central1)") {
+        Container(api_gw_ru, "API Gateway", "Kong/Envoy", "Маршрутизация, tenant routing")
+        Container(sg_ru, "Security Groups", "Yandex VPC", "Сетевая изоляция", $tags="security")
+        Container(ngfw_ru, "NGFW VM", "Check Point/UserGate", "DPI, IDS/IPS", $tags="security")
+        Container(booking_ru, "Booking Service", "Python/FastAPI")
+        Container(payments_ru, "Payments Service", "Python/FastAPI")
+        Container(driver_ru, "Driver Service", "Python/FastAPI")
+        Container(pricing_ru, "Pricing Service", "Python/FastAPI")
+        Container(geo_ru, "Geography Service", "Python/FastAPI")
+        Container(fraud_ru, "Fraud Service", "Python/FastAPI")
+        Container(notif_ru, "Notification Service", "Python/FastAPI")
+        Container(analytics_ru, "Analytics Service", "Python/FastAPI")
+        ContainerQueue(kafka_ru, "Kafka (RU)", "Event Bus")
+        ContainerDb(db_ru, "PostgreSQL (RU)", "Yandex Managed DB")
+        ContainerDb(ch_ru, "ClickHouse (RU)", "Analytics")
+    }
+
+    ' === РЕГИОН КАЗАХСТАН (kz1) ===
+    System_Boundary(region_kz, "Регион Казахстан (kz1)") {
+        Container(api_gw_kz, "API Gateway", "Kong/Envoy")
+        Container(sg_kz, "Security Groups", "Yandex VPC", $tags="security")
+        Container(ngfw_kz, "NGFW VM", "Check Point/UserGate", $tags="security")
+        Container(booking_kz, "Booking Service", "Python/FastAPI")
+        Container(payments_kz, "Payments Service", "Python/FastAPI")
+        Container(driver_kz, "Driver Service", "Python/FastAPI")
+        Container(pricing_kz, "Pricing Service", "Python/FastAPI")
+        Container(geo_kz, "Geography Service", "Python/FastAPI")
+        Container(fraud_kz, "Fraud Service", "Python/FastAPI")
+        Container(notif_kz, "Notification Service", "Python/FastAPI")
+        Container(analytics_kz, "Analytics Service", "Python/FastAPI")
+        ContainerQueue(kafka_kz, "Kafka (KZ)", "Event Bus")
+        ContainerDb(db_kz, "PostgreSQL (KZ)", "Yandex Managed DB")
+        ContainerDb(ch_kz, "ClickHouse (KZ)", "Analytics")
+    }
+
+    ' === РЕГИОН ЮВА (sg1) ===
+    System_Boundary(region_sea, "Регион ЮВА (sg1)") {
+        Container(api_gw_sea, "API Gateway", "Kong/Envoy")
+        Container(sg_sea, "Security Groups", "AWS/GCP VPC", $tags="security")
+        Container(ngfw_sea, "NGFW VM", "Check Point/UserGate", $tags="security")
+        Container(booking_sea, "Booking Service", "Python/FastAPI")
+        Container(payments_sea, "Payments Service", "Python/FastAPI")
+        Container(driver_sea, "Driver Service", "Python/FastAPI")
+        Container(pricing_sea, "Pricing Service", "Python/FastAPI")
+        Container(geo_sea, "Geography Service", "Python/FastAPI")
+        Container(fraud_sea, "Fraud Service", "Python/FastAPI")
+        Container(notif_sea, "Notification Service", "Python/FastAPI")
+        Container(analytics_sea, "Analytics Service", "Python/FastAPI")
+        ContainerQueue(kafka_sea, "Kafka (SEA)", "Event Bus")
+        ContainerDb(db_sea, "PostgreSQL (SEA)", "AWS RDS/GCP Cloud SQL")
+        ContainerDb(ch_sea, "ClickHouse (SEA)", "Analytics")
+    }
+
+    ' === РЕГИОН ЮЖНАЯ АМЕРИКА (br1) ===
+    System_Boundary(region_sa, "Регион Южная Америка (br1)") {
+        Container(api_gw_sa, "API Gateway", "Kong/Envoy")
+        Container(sg_sa, "Security Groups", "AWS/GCP VPC", $tags="security")
+        Container(ngfw_sa, "NGFW VM", "Check Point/UserGate", $tags="security")
+        Container(booking_sa, "Booking Service", "Python/FastAPI")
+        Container(payments_sa, "Payments Service", "Python/FastAPI")
+        Container(driver_sa, "Driver Service", "Python/FastAPI")
+        Container(pricing_sa, "Pricing Service", "Python/FastAPI")
+        Container(geo_sa, "Geography Service", "Python/FastAPI")
+        Container(fraud_sa, "Fraud Service", "Python/FastAPI")
+        Container(notif_sa, "Notification Service", "Python/FastAPI")
+        Container(analytics_sa, "Analytics Service", "Python/FastAPI")
+        ContainerQueue(kafka_sa, "Kafka (SA)", "Event Bus")
+        ContainerDb(db_sa, "PostgreSQL (SA)", "AWS RDS/GCP Cloud SQL")
+        ContainerDb(ch_sa, "ClickHouse (SA)", "Analytics")
+    }
+
+    ' === МЕЖРЕГИОНАЛЬНАЯ РЕПЛИКАЦИЯ ===
+    Container(mirrormaker, "Kafka MirrorMaker", "Cross-region replication", "Репликация топиков между регионами")
+    Container(debezium, "Debezium CDC", "Change Data Capture", "Синхронизация БД между регионами")
+}
+
+' === СВЯЗИ ПОЛЬЗОВАТЕЛЕЙ ===
+Rel(passenger, global_lb, "HTTPS")
+Rel(passenger_sea, global_lb, "HTTPS")
+Rel(passenger_sa, global_lb, "HTTPS")
+
+' === ЗАЩИТА (КРАСНЫЕ СВЯЗИ) ===
+Rel(global_lb, waf_global, "Трафик", $tags="security")
+Rel(waf_global, ddos, "Защита L4", $tags="security")
+Rel(ddos, api_gw_ru, "Маршрутизация (RU)", $tags="security")
+Rel(ddos, api_gw_kz, "Маршрутизация (KZ)", $tags="security")
+Rel(ddos, api_gw_sea, "Маршрутизация (SEA)", $tags="security")
+Rel(ddos, api_gw_sa, "Маршрутизация (SA)", $tags="security")
+
+Rel(global_lb, dns, "Fallback")
+
+' === ВНУТРИ РЕГИОНОВ (ЗАЩИТА — КРАСНЫЕ) ===
+Rel(api_gw_ru, sg_ru, "Трафик", $tags="security")
+Rel(sg_ru, ngfw_ru, "Инспекция", $tags="security")
+Rel(ngfw_ru, booking_ru, "Трафик", $tags="security")
+Rel(ngfw_ru, payments_ru, "Трафик", $tags="security")
+Rel(ngfw_ru, driver_ru, "Трафик", $tags="security")
+Rel(ngfw_ru, pricing_ru, "Трафик", $tags="security")
+Rel(ngfw_ru, geo_ru, "Трафик", $tags="security")
+Rel(ngfw_ru, fraud_ru, "Трафик", $tags="security")
+Rel(ngfw_ru, notif_ru, "Трафик", $tags="security")
+Rel(ngfw_ru, analytics_ru, "Трафик", $tags="security")
+
+Rel(api_gw_kz, sg_kz, "Трафик", $tags="security")
+Rel(sg_kz, ngfw_kz, "Инспекция", $tags="security")
+Rel(ngfw_kz, booking_kz, "Трафик", $tags="security")
+Rel(ngfw_kz, payments_kz, "Трафик", $tags="security")
+Rel(ngfw_kz, driver_kz, "Трафик", $tags="security")
+Rel(ngfw_kz, pricing_kz, "Трафик", $tags="security")
+Rel(ngfw_kz, geo_kz, "Трафик", $tags="security")
+Rel(ngfw_kz, fraud_kz, "Трафик", $tags="security")
+Rel(ngfw_kz, notif_kz, "Трафик", $tags="security")
+Rel(ngfw_kz, analytics_kz, "Трафик", $tags="security")
+
+Rel(api_gw_sea, sg_sea, "Трафик", $tags="security")
+Rel(sg_sea, ngfw_sea, "Инспекция", $tags="security")
+Rel(ngfw_sea, booking_sea, "Трафик", $tags="security")
+Rel(ngfw_sea, payments_sea, "Трафик", $tags="security")
+Rel(ngfw_sea, driver_sea, "Трафик", $tags="security")
+Rel(ngfw_sea, pricing_sea, "Трафик", $tags="security")
+Rel(ngfw_sea, geo_sea, "Трафик", $tags="security")
+Rel(ngfw_sea, fraud_sea, "Трафик", $tags="security")
+Rel(ngfw_sea, notif_sea, "Трафик", $tags="security")
+Rel(ngfw_sea, analytics_sea, "Трафик", $tags="security")
+
+Rel(api_gw_sa, sg_sa, "Трафик", $tags="security")
+Rel(sg_sa, ngfw_sa, "Инспекция", $tags="security")
+Rel(ngfw_sa, booking_sa, "Трафик", $tags="security")
+Rel(ngfw_sa, payments_sa, "Трафик", $tags="security")
+Rel(ngfw_sa, driver_sa, "Трафик", $tags="security")
+Rel(ngfw_sa, pricing_sa, "Трафик", $tags="security")
+Rel(ngfw_sa, geo_sa, "Трафик", $tags="security")
+Rel(ngfw_sa, fraud_sa, "Трафик", $tags="security")
+Rel(ngfw_sa, notif_sa, "Трафик", $tags="security")
+Rel(ngfw_sa, analytics_sa, "Трафик", $tags="security")
+
+' === ВНУТРИРЕГИОНАЛЬНЫЕ СВЯЗИ (БЕЗ ЗАЩИТЫ) ===
+Rel(booking_ru, kafka_ru, "События")
+Rel(payments_ru, kafka_ru, "События")
+Rel(booking_ru, db_ru, "R/W")
+Rel(payments_ru, db_ru, "R/W")
+Rel(analytics_ru, ch_ru, "R/W")
+
+Rel(booking_kz, kafka_kz, "События")
+Rel(payments_kz, kafka_kz, "События")
+Rel(booking_kz, db_kz, "R/W")
+Rel(payments_kz, db_kz, "R/W")
+Rel(analytics_kz, ch_kz, "R/W")
+
+Rel(booking_sea, kafka_sea, "События")
+Rel(payments_sea, kafka_sea, "События")
+Rel(booking_sea, db_sea, "R/W")
+Rel(payments_sea, db_sea, "R/W")
+Rel(analytics_sea, ch_sea, "R/W")
+
+Rel(booking_sa, kafka_sa, "События")
+Rel(payments_sa, kafka_sa, "События")
+Rel(booking_sa, db_sa, "R/W")
+Rel(payments_sa, db_sa, "R/W")
+Rel(analytics_sa, ch_sa, "R/W")
+
+' === МЕЖРЕГИОНАЛЬНАЯ РЕПЛИКАЦИЯ ===
+Rel(kafka_ru, mirrormaker, "Репликация")
+Rel(kafka_kz, mirrormaker, "Репликация")
+Rel(kafka_sea, mirrormaker, "Репликация")
+Rel(kafka_sa, mirrormaker, "Репликация")
+
+Rel(db_ru, debezium, "CDC")
+Rel(db_kz, debezium, "CDC")
+Rel(db_sea, debezium, "CDC")
+Rel(db_sa, debezium, "CDC")
+
+Rel(debezium, kafka_ru, "События CDC")
+Rel(debezium, kafka_kz, "События CDC")
+Rel(debezium, kafka_sea, "События CDC")
+Rel(debezium, kafka_sa, "События CDC")
+
+@enduml

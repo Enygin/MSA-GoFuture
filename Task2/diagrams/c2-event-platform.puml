@@ -1,0 +1,97 @@
+@startuml C2_Event_Platform
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+Person(passenger, "Пассажир")
+Person(driver, "Водитель")
+Person(sre, "SRE инженер")
+
+System_Boundary(go_future, "GoFuture Event-Driven Platform (To-Be)") {
+
+    Container(api_gateway, "API Gateway", "Kong/Envoy", "Маршрутизация, аутентификация, tenant routing")
+
+    Container(booking, "Booking Service", "Python/FastAPI", "Продюсер BookingCreated, RideCompleted; Saga Coordinator")
+    Container(driver_svc, "Driver Service", "Python/FastAPI", "Продюсер DriverLocationUpdated, PayoutInitiated")
+    Container(pricing, "Pricing Service", "Python/FastAPI", "Продюсер SurgeUpdated; потребитель BookingCreated")
+    Container(payments, "Payments Service", "Python/FastAPI", "Продюсер PaymentAuthorized; потребитель RideCompleted")
+    Container(geography, "Geography Service", "Python/FastAPI", "Продюсер DriverRebalanced; потребитель DriverLocationUpdated")
+    Container(fraud, "Fraud Service", "Python/FastAPI", "Продюсер FraudCheckCompleted; потребитель BookingCreated")
+    Container(notification, "Notification Service", "Python/FastAPI", "Потребитель notification.commands")
+    Container(analytics, "Analytics Service", "Python/FastAPI", "Потребитель analytics.events")
+
+    ContainerQueue(kafka, "Apache Kafka", "Event Bus", "Партиционирование по region_id; exactly-once")
+    Container(schema_registry, "Schema Registry", "Confluent/Apicurio", "Avro/Protobuf схемы событий")
+
+    Container(kstreams, "Kafka Streams Apps", "Java/Kotlin", "Stateless/light stateful трансформации")
+    Container(flink, "Apache Flink", "Stream Processing", "Тяжёлая stateful-обработка: Pricing, Geography, Fraud")
+
+    Container(saga_coord, "Booking Saga Coordinator", "Python/FastAPI", "Оркестратор Saga; состояние в gofuture.saga.state")
+    Container(dlq_consumer, "DLQ Consumer", "Python", "Разбор и replay DLQ")
+
+    ContainerDb(clickhouse, "ClickHouse", "Analytics DB", "Агрегаты из analytics.events")
+    ContainerDb(redis, "Redis", "Cache/Idempotency", "Ключи идемпотентности, кеш")
+
+    Container(prometheus, "Prometheus", "Monitoring", "Сбор метрик")
+    Container(grafana, "Grafana", "Dashboards", "Дашборды Kafka/Flink/Saga")
+    Container(alertmanager, "Alertmanager", "Alerting", "Алерты P1–P3")
+    Container(jmx_exporter, "Kafka JMX Exporter", "Metrics", "JMX → Prometheus")
+    Container(lag_exporter, "Kafka Lag Exporter", "Metrics", "Lag по партициям → Prometheus")
+    Container(otel, "OpenTelemetry Collector", "Tracing", "Трассировка продюсеров/потребителей")
+    Container(loki, "Loki", "Logs", "Логи событийной платформы")
+}
+
+Rel(passenger, api_gateway, "HTTPS")
+Rel(driver, api_gateway, "HTTPS")
+Rel(api_gateway, booking, "REST")
+
+Rel(booking, kafka, "Публикация BookingCreated, RideCompleted", "Kafka Producer")
+Rel(driver_svc, kafka, "Публикация DriverLocationUpdated", "Kafka Producer")
+Rel(pricing, kafka, "Публикация SurgeUpdated", "Kafka Producer")
+Rel(payments, kafka, "Публикация PaymentAuthorized", "Kafka Producer")
+Rel(geography, kafka, "Публикация DriverRebalanced", "Kafka Producer")
+Rel(fraud, kafka, "Публикация FraudCheckCompleted", "Kafka Producer")
+
+Rel(kafka, pricing, "Потребление BookingCreated", "read_committed")
+Rel(kafka, payments, "Потребление RideCompleted", "read_committed")
+Rel(kafka, geography, "Потребление DriverLocationUpdated", "read_committed")
+Rel(kafka, fraud, "Потребление BookingCreated", "read_committed")
+Rel(kafka, notification, "Потребление notification.commands", "read_committed")
+Rel(kafka, analytics, "Потребление analytics.events", "read_committed")
+
+Rel(kafka, kstreams, "Stateless/light трансформации", "Kafka Streams")
+Rel(kstreams, kafka, "Enriched events", "Kafka Producer")
+Rel(kafka, flink, "Stateful-обработка", "Flink Source")
+Rel(flink, kafka, "Результаты", "Kafka Producer")
+Rel(flink, clickhouse, "Агрегаты", "JDBC")
+
+Rel(booking, saga_coord, "Управление Saga", "REST/Kafka")
+Rel(saga_coord, kafka, "Saga события", "Kafka Producer")
+Rel(saga_coord, redis, "Ключи идемпотентности", "Redis")
+
+Rel(kafka, dlq_consumer, "DLQ", "Kafka Consumer")
+Rel(dlq_consumer, kafka, "Replay", "Kafka Producer")
+
+Rel(booking, schema_registry, "Регистрация схем", "REST")
+Rel(kstreams, schema_registry, "Валидация схем", "REST")
+Rel(flink, schema_registry, "Валидация схем", "REST")
+
+Rel(kafka, jmx_exporter, "JMX метрики")
+Rel(jmx_exporter, prometheus, "Scrape")
+Rel(kafka, lag_exporter, "Lag по партициям")
+Rel(lag_exporter, prometheus, "Scrape")
+Rel(kstreams, prometheus, "Метрики")
+Rel(flink, prometheus, "Метрики")
+Rel(saga_coord, prometheus, "Метрики")
+
+Rel(prometheus, grafana, "PromQL")
+Rel(prometheus, alertmanager, "Alert Rules")
+Rel(alertmanager, sre, "Уведомления", "Email/Slack/Pager")
+
+Rel(booking, otel, "Traces")
+Rel(payments, otel, "Traces")
+Rel(otel, grafana, "Traces (Tempo)")
+
+Rel(booking, loki, "Логи")
+Rel(saga_coord, loki, "Логи")
+Rel(flink, loki, "Логи")
+
+@enduml
